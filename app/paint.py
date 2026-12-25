@@ -31,7 +31,7 @@ floating-sheet > dimming, dialog > dimming { background: none; }
 floating-sheet > sheet { box-shadow: 0 0 0 1px alpha(currentColor, .15), 0 10px 40px rgba(0,0,0,.6); }
 .board { border-radius: 14px; }
 .head { background: alpha(@headerbar_bg_color, .97); border-radius: 18px; margin: 4px 16px 0 16px; box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 18px rgba(0,0,0,.3); }
-.tray { background: alpha(@headerbar_bg_color, .97); border-radius: 22px; padding: 7px 14px 7px 9px;
+.tray { color: @headerbar_fg_color; background: alpha(@headerbar_bg_color, .97); border-radius: 22px; padding: 7px 14px 7px 9px;
         box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 4px 12px rgba(0,0,0,.35); }
 .tool { min-width: 38px; min-height: 38px; padding: 0; border-radius: 14px; background: none; box-shadow: none; transition: 160ms ease-out; }
 .tool:hover { background: alpha(currentColor, .08); }
