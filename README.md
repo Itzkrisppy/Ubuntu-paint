@@ -8,6 +8,8 @@ Made for Ubuntu 26.04 with its standard desktop (GNOME).
 ## Install
 
 ```bash
+git clone https://github.com/Itzkrisppy/Ubuntu-paint.git
+cd Ubuntu-paint
 ./install.sh
 ```
 
