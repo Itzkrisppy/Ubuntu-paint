@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Paint
+Comment=Take a screenshot and draw on it
+Exec=krisppy-paint %f
+Icon=local.krisppy.Paint
+Categories=Graphics;GTK;
+Keywords=screenshot;draw;arrow;highlight;picture;
+MimeType=image/png;image/jpeg;image/webp;image/bmp;image/gif;
+StartupNotify=true
+StartupWMClass=local.krisppy.Paint

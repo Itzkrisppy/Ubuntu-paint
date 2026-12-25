@@ -1,0 +1,9 @@
+#!/bin/sh
+# krisppy-paint [picture] | on | off | status
+here=$(dirname "$(readlink -f "$0")")/../share/krisppy-paint
+case "${1:-}" in
+    on|off|status) exec /usr/bin/python3 "$here/keys.py" "$1" ;;
+    -h|--help) echo "Usage: krisppy-paint [picture]        a screenshot, or that picture"
+               echo "       krisppy-paint on|off|status    Print Screen opens Paint, or Ubuntu's own tool" ;;
+    *) exec /usr/bin/python3 "$here/paint.py" "$@" ;;
+esac
