@@ -1,7 +1,24 @@
 # Paint
 
-Press **Print Screen**: Paint takes a picture of the screen and opens it, ready to draw on. **Copy** puts the
-result on the clipboard, to paste into a chat or a mail.
+**Show Claude what you mean.** Paint was made to give Claude better reference pictures while debugging: instead
+of describing where a problem is, you mark it on a screenshot and paste that into the chat.
+
+1. **Print Screen** takes a picture of the screen and opens it in Paint.
+2. Crop to the part that matters, outline the issue, number things if there are several.
+3. **Enter** copies the picture and closes Paint.
+4. **Ctrl+V** in the chat.
+
+It works just as well for showing a person.
+
+## Made for pointing at things
+
+- **Crop** first: a large screenshot may be made smaller before Claude sees it, and small text gets lost. It also
+  keeps the rest of your screen out of the chat.
+- **Numbers** let you write "1 is too wide, 2 should be blue".
+- **Color reader** writes the exact color of a spot on the picture, like `#24506b`.
+- Marks have a thin light or dark edge, so they show on any background.
+- The last copied picture is also saved as `Paint/latest.png` in your Pictures, in full size. Claude Code on the
+  same computer can open it: "have a look at latest.png in Pictures/Paint". The next copy replaces it.
 
 Made for Ubuntu 26.04 with its standard desktop (GNOME).
 
@@ -19,7 +36,7 @@ asks whether Paint may take screenshots.
 To install on several computers, run `./build.sh` once and copy the `.deb` from `dist/`. On each one:
 
 ```bash
-sudo apt install ./krisppy-paint_1.0.0_all.deb
+sudo apt install ./krisppy-paint_1.1.0_all.deb
 ```
 
 ```bash
@@ -38,17 +55,20 @@ krisppy-paint on
 
 | Key | Tool | Key | |
 |---|---|---|---|
+| C | Crop: keeps only what is in the box | Enter | Copy and close |
 | P | Pen | Ctrl+C | Copy |
 | B | Brush | Ctrl+V | Paste a picture |
 | H | Highlighter | Ctrl+S | Save |
 | E | Eraser: removes a whole mark | Ctrl+Shift+S | Save as |
-| L | Line | Ctrl+Z | Undo |
+| L | Line | Ctrl+Z | Undo, also a crop |
 | A | Arrow | Ctrl+Shift+Z | Redo |
 | R | Rectangle | Ctrl+N | New screenshot |
 | O | Ellipse | Ctrl+O | Open a picture |
-| T | Text | [ and ] | Smaller, larger |
+| T | Text: Enter ends it | [ and ] | Smaller, larger |
+| N | Number: 1, 2, 3… | Ctrl+0 | Whole picture |
+| I | Color reader | Ctrl and wheel | Zoom |
 
-Screenshots are saved in the folder Paint inside your Pictures. A picture you opened is never overwritten by
+Saved screenshots go in the folder Paint inside your Pictures. A picture you opened is never overwritten by
 Save: the drawing goes next to it, as "… edited.png".
 
 ## Uninstall

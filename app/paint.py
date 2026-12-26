@@ -4,7 +4,7 @@
 paint.py             a screenshot first, then the window
 paint.py <picture>   opens that picture
 """
-import datetime, io, math, os, sys
+import copy, datetime, io, math, os, sys
 import gi
 gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); gi.require_version("Gsk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango
@@ -14,6 +14,7 @@ COLORS = ["#e5383b", "#f3722c", "#f9c74f", "#43aa8b", "#3a86ff", "#8338ec", "#11
 FONT = "Ubuntu Sans"
 # tool: (name, key, first size, icon drawn in a box of 24)
 TOOLS = {
+    "crop": ("Crop: keeps only what is in the box", "c", 1, "M7 2.5 L7 17 L21.5 17 M2.5 7 L17 7 L17 21.5"),
     "pen": ("Pen", "p", 6, "M4 20 L5.2 15.4 L16 4.6 Q17.2 3.4 18.4 4.6 L19.4 5.6 Q20.6 6.8 19.4 8 L8.6 18.8 Z M14 6.6 L17.4 10"),
     "brush": ("Brush", "b", 16, "M20.5 3.5 L11.5 13 M9.5 12.5 Q12.2 13 11.9 15.6 Q11 20 3.8 20 Q6 18.6 6.2 16 Q6.8 12.4 9.5 12.5"),
     "marker": ("Highlighter", "h", 34, "M9 13.5 L15.5 4.5 L20 8 L13.2 16.8 L9.4 17 Z M9.2 15.8 L6.6 18 M4 21 L19 21"),
@@ -23,7 +24,10 @@ TOOLS = {
     "rect": ("Rectangle", "r", 6, "M5.5 6 L18.5 6 Q20 6 20 7.5 L20 16.5 Q20 18 18.5 18 L5.5 18 Q4 18 4 16.5 L4 7.5 Q4 6 5.5 6 Z"),
     "ellipse": ("Ellipse", "o", 6, "M3.5 12 C3.5 8 7 5.5 12 5.5 C17 5.5 20.5 8 20.5 12 C20.5 16 17 18.5 12 18.5 C7 18.5 3.5 16 3.5 12 Z"),
     "text": ("Text", "t", 36, "M5 7.5 L5 5 L19 5 L19 7.5 M12 5 L12 19 M9 19 L15 19"),
+    "number": ("Number: 1, 2, 3…", "n", 34, "M3.5 12 C3.5 7.3 7.3 3.5 12 3.5 C16.7 3.5 20.5 7.3 20.5 12 C20.5 16.7 16.7 20.5 12 20.5 C7.3 20.5 3.5 16.7 3.5 12 Z M10 9.5 L12.4 7.8 L12.4 16.2"),
+    "reader": ("Color reader: writes the exact color", "i", 22, "M4 20 L4.8 16.6 L13 8.4 L15.6 11 L7.4 19.2 Z M11.4 6.8 L17.2 12.6 M14.4 8.2 L17 5.4 Q18.6 4 19.8 5.2 Q21 6.4 19.4 8 L16.2 10.4"),
 }
+MIN_WIDTH = 1080  # the tray has to fit
 FREEHAND = ("pen", "brush", "marker")
 CSS = """
 window.floating { background: none; box-shadow: 0 0 0 10px transparent; outline: none; }
@@ -48,6 +52,12 @@ toastoverlay > toast { margin-bottom: 74px; }
 def rgba(text, alpha=1.0):
     c = Gdk.RGBA(); c.parse(text); c.alpha = alpha
     return c
+
+
+def against(color):
+    """Light or dark, whichever shows best on or around this color."""
+    c = rgba(color)
+    return "#111111" if .299 * c.red + .587 * c.green + .114 * c.blue > .6 else "#ffffff"
 
 
 def rect(x, y, w, h):
@@ -75,7 +85,7 @@ def smooth_path(pts):
     return b.to_path()
 
 
-def brush_path(pts, size):
+def brush_path(pts, size, edge=0):
     """Like a real brush: thinner where the hand is fast, thin at both ends."""
     fine = [pts[0]]
     for a, b in zip(pts, pts[1:]):  # close together, so the width changes softly
@@ -90,7 +100,7 @@ def brush_path(pts, size):
         want = size * (1 - .55 * min(s / (size * 4), 1))
         w = want if w is None else w + (want - w) * .12
         ends = min(1, .35 + min(i, n - 1 - i) / 9) if n > 6 else 1
-        widths.append(w * ends / 2)
+        widths.append(w * ends / 2 + edge)
     b = Gsk.PathBuilder.new()
     for i, (x, y) in enumerate(fine):
         b.add_circle(point(x, y), widths[i])
@@ -104,23 +114,41 @@ def brush_path(pts, size):
 
 
 class Mark:
-    """One thing that was drawn."""
+    """One thing that was drawn. A thin edge around it keeps it visible on any picture; only the highlighter has none."""
 
     def __init__(self, tool, color, size, pts, text=None, layout=None):
-        self.box = None
+        self.box = None; self.number = int(text) if tool == "number" else 0
+        rim, edge = rgba(against(color)), 1 + size * (.05 if tool in ("text", "number") else .12)
         self.reach = size / 2
         self.trail = list(pts)  # where the line runs, for the eraser
         snap = Gtk.Snapshot.new()
         if tool == "text":
-            snap.save(); snap.translate(point(*pts[0])); snap.append_layout(layout, rgba(color)); snap.restore()
+            letters = Gsk.PathBuilder.new(); letters.add_layout(layout)
+            snap.save(); snap.translate(point(*pts[0])); snap.append_stroke(letters.to_path(), round_stroke(edge * 2), rim)
+            snap.append_layout(layout, rgba(color)); snap.restore()
             w, h = layout.get_pixel_size(); self.box = (pts[0][0], pts[0][1], w, h)
+        elif tool == "number":
+            (x, y), (ink, box) = pts[0], layout.get_pixel_extents()
+            for grow, c in ((edge, rim), (0, rgba(color))):
+                b = Gsk.PathBuilder.new(); b.add_circle(point(x, y), size / 2 + grow); snap.append_fill(b.to_path(), Gsk.FillRule.WINDING, c)
+            snap.save(); snap.translate(point(x - box.x - box.width / 2, y - ink.y - ink.height / 2)); snap.append_layout(layout, rim); snap.restore()
+        elif tool == "reader":  # a ring around the spot, and beside it a label with the color and its name
+            (x, y), (lx, ly) = pts; w, h = layout.get_pixel_size(); pad = size * .35; self.box = (lx, ly, w + h + pad * 3, h + pad * 2)
+            for width, c in ((size * .22, "#111111"), (size * .1, "#ffffff")):
+                b = Gsk.PathBuilder.new(); b.add_circle(point(x, y), size * .32); snap.append_stroke(b.to_path(), Gsk.Stroke.new(width), rgba(c))
+            for area, c in ((self.box, "#ffffff"), ((lx + 1, ly + 1, self.box[2] - 2, self.box[3] - 2), "#111111"),
+                            ((lx + pad, ly + pad, h, h), "#ffffff"), ((lx + pad + 1, ly + pad + 1, h - 2, h - 2), text)):
+                snap.append_color(rgba(c), rect(*area))
+            snap.save(); snap.translate(point(lx + pad * 2 + h, ly + pad)); snap.append_layout(layout, rgba("#ffffff")); snap.restore()
         elif tool == "brush":
+            snap.append_fill(brush_path(pts, size, edge), Gsk.FillRule.WINDING, rim)
             snap.append_fill(brush_path(pts, size), Gsk.FillRule.WINDING, rgba(color))
         elif tool in ("pen", "marker"):
+            if tool == "pen": snap.append_stroke(smooth_path(pts), round_stroke(size + edge * 2), rim)
             snap.append_stroke(smooth_path(pts), round_stroke(size), rgba(color, .42 if tool == "marker" else 1))
         else:
             (x0, y0), (x1, y1) = pts[0], pts[-1]
-            b = Gsk.PathBuilder.new()
+            b = Gsk.PathBuilder.new(); tip = None
             if tool == "rect":
                 self.trail = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
                 b.add_rect(rect(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)))
@@ -139,10 +167,18 @@ class Mark:
                     for side in (1, -1):
                         h.line_to(x1 - ux * head - uy * head * .5 * side, y1 - uy * head + ux * head * .5 * side)
                     h.close(); tip = h.to_path()
-                    snap.append_fill(tip, Gsk.FillRule.WINDING, rgba(color)); snap.append_stroke(tip, round_stroke(size * .3), rgba(color))
                 b.move_to(x0, y0); b.line_to(ex + .01, ey)
-            snap.append_stroke(b.to_path(), round_stroke(size), rgba(color))
+            line = b.to_path()
+            for grow, c in ((edge * 2, rim), (0, rgba(color))):  # the whole edge first, so none of it lies on the mark
+                snap.append_stroke(line, round_stroke(size + grow), c)
+                if tip: snap.append_fill(tip, Gsk.FillRule.WINDING, c); snap.append_stroke(tip, round_stroke(size * .3 + grow), c)
         self.node = snap.to_node()
+
+    def moved(self, dx, dy):
+        m = copy.copy(self); m.trail = [(x + dx, y + dy) for x, y in self.trail]
+        if self.box: m.box = (self.box[0] + dx, self.box[1] + dy, *self.box[2:])
+        snap = Gtk.Snapshot.new(); snap.translate(point(dx, dy)); snap.append_node(self.node); m.node = snap.to_node()
+        return m
 
     def touches(self, x, y, near):
         if self.box:
@@ -160,7 +196,23 @@ class Picture:
 
     def __init__(self, texture, marks=(), source=None):
         self.texture, self.marks, self.source = texture, tuple(marks), source
-        self.w, self.h = texture.get_width(), texture.get_height()
+        self.w, self.h = texture.get_width(), texture.get_height(); self.read = None
+
+    def pixels(self):
+        """The bare picture, without the marks: its bytes, and how many there are in a row."""
+        d = Gdk.TextureDownloader.new(self.texture); d.set_format(Gdk.MemoryFormat.R8G8B8A8)
+        return d.download_bytes()
+
+    def color_at(self, x, y):
+        if not self.read: self.read = self.pixels()
+        data, row = self.read; i = min(max(int(y), 0), self.h - 1) * row + min(max(int(x), 0), self.w - 1) * 4
+        return "#%02x%02x%02x" % tuple(data.get_data()[i:i + 3])
+
+    def cropped(self, x, y, w, h):
+        data, row = self.pixels(); start = y * row + x * 4
+        t = Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8, GLib.Bytes.new(data.get_data()[start:start + (h - 1) * row + w * 4]), row)
+        marks = [m.moved(-x, -y) for m in self.marks if m.node and m.node.get_bounds().intersection(rect(x, y, w, h))[0]]
+        return Picture(t, marks, self.source)
 
     def draw(self, snap, scale=1.0):
         smaller = Gsk.ScalingFilter.TRILINEAR if scale < 1 else Gsk.ScalingFilter.NEAREST if scale >= 3 else Gsk.ScalingFilter.LINEAR
@@ -275,9 +327,9 @@ class Board(Gtk.Widget):
             return
         x, y = self.to_picture(self.start[0] + dx, self.start[1] + dy); tool = self.win.tool
         self.mouse = (self.start[0] + dx, self.start[1] + dy)
-        if g.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK and tool != "eraser":
+        if g.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK and tool not in ("eraser", "number", "reader"):
             (x0, y0) = self.pts[0]; ax, ay = x - x0, y - y0
-            if tool in ("rect", "ellipse"):
+            if tool in ("rect", "ellipse", "crop"):
                 s = max(abs(ax), abs(ay)); x, y = x0 + math.copysign(s, ax), y0 + math.copysign(s, ay)
             else:  # straight, in steps of 15 degrees
                 a = round(math.atan2(ay, ax) / (math.pi / 12)) * math.pi / 12; r = math.hypot(ax, ay)
@@ -287,6 +339,8 @@ class Board(Gtk.Widget):
             for i in range(1, n + 1):
                 self.erase(lx + (x - lx) * i / n, ly + (y - ly) * i / n)
             self.pts = [(x, y)]
+        elif tool in ("number", "reader"):  # can still be moved until the button is let go
+            self.pts = [(x, y)]; self.sketch()
         elif tool in FREEHAND:
             if math.dist((x, y), self.pts[-1]) * self.view()[0] >= 1.5:
                 self.pts.append((x, y)); self.sketch()
@@ -296,9 +350,20 @@ class Board(Gtk.Widget):
 
     def sketch(self):
         w = self.win
-        if w.tool in FREEHAND or len(self.pts) > 1:
+        if w.tool in ("number", "reader"):
+            self.live = w.next_number(self.pts[0]) if w.tool == "number" else w.read_color(self.pts[0])
+        elif w.tool != "crop" and (w.tool in FREEHAND or len(self.pts) > 1):
             self.live = Mark(w.tool, w.color, w.size, self.pts)
         self.queue_draw()
+
+    def crop_box(self):
+        """The box being dragged, in whole dots and inside the picture: x, y, width, height."""
+        if self.win.tool != "crop" or len(self.pts) < 2:
+            return None
+        p = self.win.now; (x0, y0), (x1, y1) = self.pts
+        x0, x1 = (min(max(v, 0), p.w) for v in sorted((x0, x1))); y0, y1 = (min(max(v, 0), p.h) for v in sorted((y0, y1)))
+        x, y = math.floor(x0), math.floor(y0)
+        return x, y, math.ceil(x1) - x, math.ceil(y1) - y
 
     def erase(self, x, y):
         left = [m for m in self.gone if not m.touches(x, y, self.win.size / 2)]
@@ -306,7 +371,11 @@ class Board(Gtk.Widget):
             self.gone = left; self.queue_draw()
 
     def end(self, *_):
-        p = self.win.now
+        p = self.win.now; box = self.crop_box()
+        if box:
+            self.cancel()
+            if min(box[2:]) * self.view()[0] >= 8: self.win.crop(box)  # smaller was only a click
+            return
         if self.gone is not None:
             if len(self.gone) != len(p.marks):
                 self.win.push(Picture(p.texture, self.gone, p.source))
@@ -328,6 +397,10 @@ class Board(Gtk.Widget):
         (Picture(p.texture, self.gone, p.source) if self.gone is not None else p).draw(snap, k)
         if self.live and self.live.node:
             snap.append_node(self.live.node)
+        box = self.crop_box()
+        if box:  # what will go is dark
+            b = Gsk.PathBuilder.new(); b.add_rect(rect(0, 0, p.w, p.h)); b.add_rect(rect(*box)); snap.append_fill(b.to_path(), Gsk.FillRule.EVEN_ODD, rgba("#000", .6))
+            b = Gsk.PathBuilder.new(); b.add_rect(rect(*box)); snap.append_stroke(b.to_path(), Gsk.Stroke.new(1.5 / k), rgba("#fff"))
         snap.pop(); snap.restore()
         if self.mouse and self.win.tool in FREEHAND + ("eraser",):  # how big the brush is
             r = max(self.win.size * k / 2, 2)
@@ -338,9 +411,9 @@ class Board(Gtk.Widget):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Paint", width_request=980, height_request=480)
+        super().__init__(application=app, title="Paint", width_request=MIN_WIDTH, height_request=480)
         self.history, self.at, self.clean = [], -1, None
-        self.tool, self.color = "pen", COLORS[0]
+        self.tool, self.color, self.before = "pen", COLORS[0], "pen"
         self.sizes = {t: v[2] for t, v in TOOLS.items()}
         self.entry = None; self.saved = {}; self.asked = False
         self.board = Board(self)
@@ -364,7 +437,7 @@ class Window(Adw.ApplicationWindow):
 
     # what is on the window
     def button(self, icon, tip, do, label=None, **more):
-        b = Gtk.Button(tooltip_text=tip, **more)
+        b = Gtk.Button(tooltip_text=tip, focus_on_click=False, **more)
         b.set_child(Adw.ButtonContent(icon_name=icon, label=label)) if label else b.set_icon_name(icon)
         b.connect("clicked", lambda *_: do()); return b
 
@@ -374,7 +447,7 @@ class Window(Adw.ApplicationWindow):
                   self.button("document-open-symbolic", "Open a picture (Ctrl+O)", self.choose, "Open"),
                   self.button("edit-paste-symbolic", "Paste a copied picture (Ctrl+V)", self.paste, "Paste")):
             bar.pack_start(b)
-        bar.pack_end(self.button("edit-copy-symbolic", "Copy the picture (Ctrl+C)", self.copy, "Copy", css_classes=["suggested-action"]))
+        bar.pack_end(self.button("edit-copy-symbolic", "Copy the picture (Ctrl+C). Enter copies and closes", self.copy, "Copy", css_classes=["suggested-action"]))
         menu = Gio.Menu(); menu.append("Save as…", "win.save-as"); menu.append("Empty page", "win.empty")
         for name, do in (("save-as", self.save_as), ("empty", lambda: self.show_picture(blank(), None))):
             a = Gio.SimpleAction.new(name, None); a.connect("activate", lambda *_, do=do: do()); self.add_action(a)
@@ -387,7 +460,7 @@ class Window(Adw.ApplicationWindow):
         box = Gtk.Box(spacing=2, css_classes=["tray"], halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=16)
         self.tool_b, first = {}, None
         for i, (t, (name, key, _, icon)) in enumerate(TOOLS.items()):
-            if i in (4, 8):
+            if i in (1, 5, 9):
                 box.append(Gtk.Separator(margin_start=6, margin_end=6, margin_top=8, margin_bottom=8))
             b = Gtk.ToggleButton(child=Icon(icon), tooltip_text=f"{name} ({key.upper()})", css_classes=["tool"], group=first, valign=Gtk.Align.CENTER, focus_on_click=False)
             first = first or b; b.connect("toggled", lambda b, t=t: b.get_active() and self.pick(t)); self.tool_b[t] = b; box.append(b)
@@ -407,7 +480,9 @@ class Window(Adw.ApplicationWindow):
         return box
 
     def pick(self, tool):
-        self.finish_text(); self.tool = tool; self.slider.set_value(self.sizes[tool]); self.number.set_text(str(self.sizes[tool]))
+        self.finish_text()
+        if tool == "crop" and self.tool != "crop": self.before = self.tool
+        self.tool = tool; self.slider.set_sensitive(tool != "crop"); self.slider.set_value(self.sizes[tool]); self.number.set_text(str(self.sizes[tool]))
         self.board.queue_draw()
 
     def paint_with(self, color):
@@ -418,9 +493,28 @@ class Window(Adw.ApplicationWindow):
         for x in self.color_b:
             x.set_active(False)
         self.restyle_text()
+        if not self.entry: self.board.grab_focus()  # so Enter is not for the button
 
     def resize_tool(self, s):
         self.sizes[self.tool] = int(s.get_value()); self.number.set_text(str(self.sizes[self.tool])); self.restyle_text(); self.board.queue_draw()
+
+    # marks that need more than the mouse
+    def layout(self, text, size):
+        lay = self.board.create_pango_layout(text); lay.set_font_description(self.font(size)); return lay
+
+    def next_number(self, at):
+        n = str(1 + max((m.number for m in self.now.marks), default=0))
+        return Mark("number", self.color, self.size, [at], n, self.layout(n, self.size * (.68 if len(n) == 1 else .54)))
+
+    def read_color(self, at):
+        p, size = self.now, self.size; name = p.color_at(*at); lay = self.layout(name, size); w, h = lay.get_pixel_size()
+        w, h, away = w + h + size * 1.05, h + size * .7, size * .7  # the label: right below the spot, or on the side with room
+        x = at[0] + away if at[0] + away + w <= p.w else at[0] - away - w
+        y = at[1] + away if at[1] + away + h <= p.h else at[1] - away - h
+        return Mark("reader", self.color, size, [at, (max(x, 0), max(y, 0))], name, lay)
+
+    def crop(self, box):
+        self.board.fit(); self.push(self.now.cropped(*box)); self.tool_b[self.before].set_active(True)
 
     # pictures, undo
     def push(self, picture):
@@ -436,12 +530,12 @@ class Window(Adw.ApplicationWindow):
         self.name.set_title(os.path.basename(p.source) if p.source else "Paint"); self.name.set_subtitle(f"{p.w} × {p.h}"); self.board.queue_draw()
 
     def show_picture(self, texture, source):
-        self.finish_text(); self.board.fit(); self.push(Picture(texture, (), source))
+        self.finish_text(); self.board.fit(); self.push(Picture(texture, (), source)); self.board.grab_focus()
         if self.at == 0:
             self.clean = self.now; b = self.board  # the window as wide as the picture, so the bar and the picture line up
             m = Gdk.Display.get_default().get_monitors().get_item(0).get_geometry(); w, h = self.now.w, self.now.h
             k = min(m.width * .74 / w, (m.height * .84 - b.HEAD - b.FOOT) / h, 1)
-            self.set_default_size(max(980, int(w * k) + 2 * b.EDGE), max(480, int(h * k) + b.HEAD + b.FOOT))
+            self.set_default_size(max(MIN_WIDTH, int(w * k) + 2 * b.EDGE), max(480, int(h * k) + b.HEAD + b.FOOT))
         return True
 
     def open_path(self, path):
@@ -500,10 +594,21 @@ class Window(Adw.ApplicationWindow):
         return self.get_renderer().render_texture(snap.to_node(), rect(0, 0, self.now.w, self.now.h))
 
     def copy(self):
-        self.get_clipboard().set_content(Gdk.ContentProvider.new_for_bytes("image/png", self.finished().save_to_png_bytes())); self.clean = self.now; self.say("Copied. Paste it anywhere with Ctrl+V")
+        png = self.finished().save_to_png_bytes(); self.get_clipboard().set_content(Gdk.ContentProvider.new_for_bytes("image/png", png)); self.clean = self.now
+        folder = os.path.join(pictures(), "Paint"); tmp = os.path.join(folder, ".latest.part")
+        try:  # the last copied picture is also a file, always under the same name
+            os.makedirs(folder, exist_ok=True)
+            with open(tmp, "wb") as f: f.write(png.get_data())
+            os.replace(tmp, os.path.join(folder, "latest.png"))
+        except OSError as e:
+            self.say(f"Copied, but latest.png was not saved: {e.strerror}"); return False
+        self.say("Copied. Paste it anywhere with Ctrl+V"); return True
+
+    def copy_and_close(self):
+        if self.copy(): self.leave()
 
     def save(self):
-        self.finish_text(); src = self.now.source
+        self.finish_text(); self.board.grab_focus(); src = self.now.source
         if src not in self.saved:
             if src:  # never over the original
                 base = os.path.splitext(src)[0] + " edited"
@@ -589,6 +694,8 @@ class Window(Adw.ApplicationWindow):
             return bool(do)
         if self.entry or state & Gdk.ModifierType.ALT_MASK:
             return False
+        if name in ("return", "kp_enter"):
+            self.copy_and_close(); return True
         for t, v in TOOLS.items():
             if name == v[1]: self.tool_b[t].set_active(True); return True
         if name in ("bracketleft", "bracketright"):
