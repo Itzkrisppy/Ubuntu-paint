@@ -1,4 +1,8 @@
+<img src="pictures/banner.png" alt="Paint: show Claude what you mean">
+
 # Paint
+
+![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu%2026.04-E95420?style=flat-square) ![GNOME 50](https://img.shields.io/badge/GNOME%2050-4A86CF?style=flat-square) ![Python and GTK 4](https://img.shields.io/badge/Python%20and%20GTK%204-3776AB?style=flat-square)
 
 **Show Claude what you mean.** Paint was made to give Claude better reference pictures while debugging: instead
 of describing where a problem is, you mark it on a screenshot and paste that into the chat.
@@ -9,6 +13,10 @@ of describing where a problem is, you mark it on a screenshot and paste that int
 4. **Ctrl+V** in the chat.
 
 It works just as well for showing a person.
+
+<img src="pictures/paint.gif" alt="A bakery website is opened in Paint. A cut-off button gets a red box and a 1, a wrong price gets a circle and a 2, a blue arrow points at a crooked menu item, and the right price is typed in.">
+
+*Three problems, pointed out in a few seconds. The bakery is made up.*
 
 ## Made for pointing at things
 
@@ -83,3 +91,8 @@ Each person who switched it on should run `krisppy-paint off` first; the script 
 
 The program is `app/paint.py`, the Print Screen key is `app/keys.py`, the version is in `VERSION`. To try a
 change without installing it: `python3 app/paint.py picture.png`.
+
+## More for your Ubuntu
+
+- [**Liquid Glass**](https://github.com/Itzkrisppy/Ubuntu-liquid-glass): a glass dock and top bar
+- [**Services**](https://github.com/Itzkrisppy/Ubuntu-services): see what runs in the background, and fix it
